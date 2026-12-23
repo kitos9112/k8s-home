@@ -44,7 +44,7 @@ From a fresh K3s server, built by `playbooks/k3s/site.yml` in `ansible-home`, to
    scripts/create-secrets
    ```
 
-6. Run `scripts/check`, commit, and push `next`.
+6. Run `scripts/check`, commit, and push `main`.
 
 ## Every time: start Flux
 

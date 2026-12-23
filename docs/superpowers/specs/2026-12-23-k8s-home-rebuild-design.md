@@ -122,7 +122,7 @@ network rules still hold when that check fails. It can always send data out to p
 - To skip the wait for an urgent fix, tick the update on Renovate's dashboard issue.
 - App images are pinned by version and digest; GitHub Actions by commit.
 - GitHub enforces the split: a branch rule requires CI, and `CODEOWNERS` requires Marcos for everything outside `apps/`.
-  Marcos can still push straight to `next`.
+  Marcos can still push straight to `main`.
 - K3s and its bundled Traefik are updated from `ansible-home`, not here.
 
 ## Checks
@@ -157,8 +157,9 @@ Not covered by the VM: amd64 (CI covers the apps), Let's Encrypt, Cloudflare, an
 ## Old tree
 
 - Tag it `legacy-2025`, then remove it in one commit.
+- Tag the old `main` as `legacy-main`, because `legacy-2025` lacks 33 of its commits. Delete it, then rename `next` to `main`.
 - With Marcos's approval at that point: close the 134 open pull requests, delete the bot branches, uninstall the old bot, and
-  delete the old Actions secrets. `main` is older than `next` and can go too.
+  delete the old Actions secrets.
 
 ## Only Marcos can do
 

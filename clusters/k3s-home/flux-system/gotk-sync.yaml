@@ -7,7 +7,7 @@ spec:
   interval: 5m
   url: https://github.com/kitos9112/k8s-home
   ref:
-    branch: next
+    branch: main
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

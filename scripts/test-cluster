@@ -45,7 +45,7 @@ fi
 CLOUDFLARE_TOKEN=throwaway CHANGEDETECTION_PASSWORD=throwaway "$work/scripts/create-secrets"
 (
   cd "$work"
-  git init -qb next
+  git init -qb main
   git add -A
   git -c user.name=test -c user.email=test@localhost -c commit.gpgsign=false commit -qm "test"
 )
@@ -69,7 +69,7 @@ while [ -n "$waiting" ] && ((SECONDS < deadline)) && ! crashing; do
   sleep 2
   still=
   for unit in $waiting; do
-    if [ "$(ready "$unit")" = "True next@sha1:$commit" ]; then ok "$unit is ready after ${SECONDS}s"; else still="$still $unit"; fi
+    if [ "$(ready "$unit")" = "True main@sha1:$commit" ]; then ok "$unit is ready after ${SECONDS}s"; else still="$still $unit"; fi
   done
   waiting=$still
 done

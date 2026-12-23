@@ -1,6 +1,6 @@
 # k8s-home
 
-What runs on `k3s-home`, my single-server K3s cluster. [Flux](https://fluxcd.io) applies the `next` branch every five minutes.
+What runs on `k3s-home`, my single-server K3s cluster. [Flux](https://fluxcd.io) applies the `main` branch every five minutes.
 
 | Folder | Contents |
 | --- | --- |
