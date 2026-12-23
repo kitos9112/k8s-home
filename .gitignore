@@ -1,12 +1,4 @@
-# IDEs
-.vscode
-idea
-.envrc
-
-# To update flux using Github actions
-bin/
-
-# nodeJS components
-
-# sops-decrypted-files
-**/.decrypted**
+# Local input for scripts/create-secrets
+/internal-checks.yaml
+*.agekey
+.DS_Store

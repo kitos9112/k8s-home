@@ -1,6 +1,6 @@
 # k8s-home rebuild design
 
-Status: draft for Marcos's review, 2026-12-23. Nothing is built yet.
+Status: approved by Marcos, then built and tested on a throwaway VM, 2026-12-23. Not yet running on the real server.
 
 ## Goal
 
@@ -21,7 +21,7 @@ ServiceLB, CoreDNS, local-path storage) is built by Ansible in `ansible-home` an
 | Alerts | Home Assistant polls Gatus. No token in the cluster |
 | Rebuild | Git, the age key and the app folders. The K3s database is disposable |
 
-## New in this document, please check
+## The three choices that shape the rest
 
 1. **App folders cannot leave their namespace.** GitHub's rules alone do not make self-merging safe. Whoever can merge into
    `apps/` could add a manifest that takes over the cluster, because Flux normally applies everything as administrator. So
@@ -30,7 +30,7 @@ ServiceLB, CoreDNS, local-path storage) is built by Ansible in `ansible-home` an
 2. **CI starts a real cluster.** Self-merging patches need more than a syntax check. CI boots K3s on the GitHub runner and
    waits for the apps to become healthy. The same script runs the local VM test.
 3. **The age key is post-quantum.** The encrypted files are public for good, so they should resist being stored now and
-   broken later. The `age` and `sops` on the Mac and in Flux v2.10.2 are recent enough; the VM test must confirm it.
+   broken later. Flux v2.10.2 decrypted such a file in the VM test.
 
 ## Layout
 
@@ -51,7 +51,7 @@ apps/
   changedetection/    deployment, service, route, volume
   gatus/              deployment, service, route, public checks
 docs/                 this design, bootstrap guide
-scripts/              check, test-cluster
+scripts/              check, create-secrets, test-cluster
 ```
 
 - Helm only where upstream maintains the chart: cert-manager now, Loki and Grafana later. Small apps are plain manifests.
@@ -82,6 +82,7 @@ scripts/              check, test-cluster
 
 - **Pod security:** `restricted`, stricter than the cluster's `baseline`: no root, no added privileges, read-only root disk
   where the app allows it.
+- **User:** each app has a user ID of its own (10001, 10002) that no account on the server uses.
 - **Resources:** each namespace has a quota, so Kubernetes refuses a pod without a memory limit. No processor limits.
 - **Network:** all traffic is blocked in both directions, then opened as below.
 
@@ -91,6 +92,10 @@ scripts/              check, test-cluster
 | Gatus | Traefik | Cluster DNS; the ports its checks use |
 | cert-manager | The Kubernetes API, for its webhook | DNS, the Kubernetes API, port 443 on public addresses |
 | Flux | Its own namespace | Unrestricted, as upstream ships it |
+
+K3s applies these rules a moment after a pod starts: in the VM, a new pod could connect freely for about 50 ms. So
+changedetection first runs a small container that waits until the Kubernetes API is out of reach. Gatus does not need it: its
+checks may reach private hosts anyway.
 
 This matters most for changedetection. Several of its December 2026 advisories bypass its own block on private addresses. The
 network rules still hold when that check fails. It can always send data out to public sites; that is its job.
@@ -135,17 +140,17 @@ network rules still hold when that check fails. It can always send data out to p
 - **Galicia and Barcelona:** those nodes are tainted, so nothing here runs there unless its manifest says so. A remote app gets
   its own folder that names its site. The first candidate is a second Gatus in Galicia, watching the UK from outside.
 
-## Test before calling it done
+## Tested
 
-On a throwaway Debian VM built with the Ansible role:
+All of these passed on a throwaway Debian 13 VM (arm64) built with the Ansible roles:
 
-1. Flux syncs from a local copy of the repository and everything becomes healthy.
-2. A second sync changes nothing.
-3. A secret encrypted with a temporary post-quantum key is decrypted.
-4. HTTPS works with a self-signed issuer, and HTTP redirects.
-5. changedetection reaches a public site, but not the node, the VM's gateway, the Kubernetes API or Gatus.
-6. A manifest in `apps/` that tries to create a namespace, a permission or a privileged pod is refused.
-7. The cluster is wiped, the folders are copied back, and changedetection still has its data.
+1. Flux synced from a local copy of the repository and everything became healthy.
+2. A second sync changed nothing.
+3. A secret encrypted with a temporary post-quantum key was decrypted.
+4. HTTPS worked with a self-signed issuer, and HTTP redirected.
+5. changedetection reached a public site, but not the node, the VM's gateway, the Kubernetes API or Gatus.
+6. A manifest in `apps/` that tried to create a namespace, a permission or a privileged pod was refused.
+7. The cluster was wiped and rebuilt under another name, the folders were copied back, and changedetection still had its data.
 
 Not covered by the VM: amd64 (CI covers the apps), Let's Encrypt, Cloudflare, and the real network.
 

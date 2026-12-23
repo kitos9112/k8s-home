@@ -1,0 +1,18 @@
+# Checks that name nothing private. The rest are in clusters/k3s-home/gatus/internal-checks.sops.yaml.
+ui:
+  title: Home status
+  header: Home status
+endpoints:
+  - name: changedetection
+    group: cluster
+    url: https://changedetection.k3s.msrpi.com/login
+    interval: 1m
+    conditions:
+      - "[STATUS] == 200"
+      - "[CERTIFICATE_EXPIRATION] > 240h"
+  - name: internet
+    group: uk
+    url: https://www.cloudflare.com/cdn-cgi/trace
+    interval: 1m
+    conditions:
+      - "[STATUS] == 200"

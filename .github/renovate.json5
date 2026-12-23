@@ -1,150 +1,76 @@
 {
   $schema: "https://docs.renovatebot.com/renovate-schema.json",
-  assignees: [
-    "@kitos9112",
-  ],
-  commitBodyTable: true,
-  dependencyDashboardTitle: "Renovate Dashboard 🤖",
-  "extends": [
-    ":enableRenovate",
+  extends: [
     "config:recommended",
-    ":disableRateLimiting",
-    ":automergeBranch",
-    ":dependencyDashboard",
+    "docker:pinDigests",
+    "helpers:pinGitHubActionDigests",
+    "customManagers:githubActionsVersions",
     ":semanticCommits",
-    ":separatePatchReleases",
-    "docker:enableMajor",
-    ":enablePreCommit",
-    ":skipStatusChecks",
     ":timezone(Europe/London)",
-    "github>kitos9112/k8s-home//.github/renovate/autoMerge.json",
-    "github>kitos9112/k8s-home//.github/renovate/labels.json",
-    "github>kitos9112/k8s-home//.github/renovate/groups.json5",
-    "github>kitos9112/k8s-home//.github/renovate/semanticCommits.json",
-    "github>kitos9112/k8s-home//.github/renovate/regexManagers.json5",
   ],
+  assignees: ["kitos9112"],
+  // A release without a date cannot be shown to be old enough, so it waits.
+  internalChecksFilter: "strict",
+  minimumReleaseAge: "7 days",
+  prConcurrentLimit: 10,
+  prHourlyLimit: 0,
   flux: {
-    fileMatch: [
-      "cluster/.+\\.ya?ml$",
-    ],
-  },
-  gitAuthor: "henry-pa-bot <***+henry-bot[bot]@users.noreply.github.com>",
-  "helm-values": {
-    fileMatch: [
-      "cluster/.+\\.ya?ml$",
-    ],
+    managerFilePatterns: ["/^(clusters|infrastructure)/.+\\.yaml$/"],
   },
   kubernetes: {
-    fileMatch: [
-      "cluster/.+\\.yaml$",
-    ],
+    managerFilePatterns: ["/^apps/.+\\.yaml$/"],
   },
-  packageRules: [
+  customManagers: [
     {
-      ignoreDeprecated: true,
-      matchDatasources: [
-        "helm",
-      ],
+      customType: "regex",
+      managerFilePatterns: ["/^scripts/check$/"],
+      matchStrings: ["# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+) currentValue=(?<currentValue>\\S+)\\ncrd_schemas=(?<currentDigest>[0-9a-f]{40})"],
+    },
+    // Renovate's asdf manager does not know these two.
+    {
+      customType: "regex",
+      managerFilePatterns: ["/^\\.tool-versions$/"],
+      matchStrings: ["(?:^|\\n)age (?<currentValue>\\S+)"],
+      depNameTemplate: "age",
+      packageNameTemplate: "FiloSottile/age",
+      datasourceTemplate: "github-releases",
+      extractVersionTemplate: "^v(?<version>.+)$",
     },
     {
-      commitMessageExtra: "to {{newVersion}}",
-      matchDatasources: [
-        "docker",
-      ],
-    },
-    {
-      matchDatasources: [
-        "docker",
-      ],
-      matchPackageNames: [
-        "blakeblackshear/frigate",
-      ],
-      versioning: "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<compatibility>.*)$",
-    },
-    {
-      matchDatasources: [
-        "docker",
-      ],
-      matchPackageNames: [
-        "quay.io/minio/minio",
-      ],
-      versioning: "regex:^RELEASE\\.(?<major>\\d+)-(?<minor>\\d+)-(?<patch>\\d+)T.*Z(-(?<compatibility>.*))?$",
-    },
-    {
-      matchDatasources: [
-        "github-releases",
-      ],
-      matchPackageNames: [
-        "vmware-tanzu/helm-charts",
-        "prometheus-community/helm-charts",
-        "1Password/connect-helm-charts",
-      ],
-      versioning: "regex:^(?<compatibility>.*)-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$",
-    },
-    {
-      matchDatasources: [
-        "docker",
-        "github-releases",
-      ],
-      matchPackageNames: [
-        "ghcr.io/onedr0p/plex",
-        "ghcr.io/onedr0p/qbittorrent",
-        "Hypfer/Valetudo",
-      ],
-      versioning: "loose",
-    },
-    {
-      additionalBranchPrefix: "",
-      groupName: "external-snapshotter-suite",
-      matchDatasources: [
-        "github-releases",
-        "docker",
-      ],
-      matchPackageNames: [
-        "/external-snapshotter/",
-        "/snapshot-controller/",
-      ],
-      separateMinorPatch: true,
-    },
-    {
-      additionalBranchPrefix: "",
-      groupName: "system-upgrade-controller-suite",
-      matchDatasources: [
-        "github-tags",
-        "docker",
-      ],
-      matchPackageNames: [
-        "/rancher/system-upgrade-controller/",
-      ],
-      separateMinorPatch: true,
-    },
-    {
-      additionalBranchPrefix: "",
-      groupName: "vector-suite",
-      matchDatasources: [
-        "docker",
-        "github-releases",
-        "helm",
-      ],
-      matchPackageNames: [
-        "/vector/",
-      ],
-      separateMinorPatch: true,
-    },
-    {
-      description: "Disable kubernetes-api",
-      enabled: false,
-      matchDatasources: [
-        "kubernetes-api",
-      ],
-      matchManagers: [
-        "kubernetes",
-      ],
+      customType: "regex",
+      managerFilePatterns: ["/^\\.tool-versions$/"],
+      matchStrings: ["(?:^|\\n)kubeconform (?<currentValue>\\S+)"],
+      depNameTemplate: "kubeconform",
+      packageNameTemplate: "yannh/kubeconform",
+      datasourceTemplate: "github-releases",
+      extractVersionTemplate: "^v(?<version>.+)$",
     },
   ],
-  rebaseWhen: "conflicted",
-  suppressNotifications: [
-    "prEditedNotification",
-    "prIgnoreNotification",
+  packageRules: [
+    {
+      description: "Weekly: minor releases, in one pull request",
+      matchUpdateTypes: ["minor", "digest", "pin", "pinDigest"],
+      groupName: "weekly updates",
+      schedule: ["* 0-8 * * 1"],
+    },
+    {
+      description: "Daily: patches, which carry most security fixes",
+      matchUpdateTypes: ["patch"],
+      minimumReleaseAge: "3 days",
+      schedule: ["* 0-8 * * *"],
+    },
+    {
+      description: "Patches of the walled-off apps merge themselves once CI passes. Nothing else does",
+      matchFileNames: ["apps/**"],
+      matchPackageNames: ["ghcr.io/dgtlmoon/changedetection.io", "ghcr.io/twin/gatus"],
+      matchUpdateTypes: ["patch"],
+      automerge: true,
+    },
+    {
+      description: "Stay on the Kubernetes minor release that ansible-home installs",
+      matchPackageNames: ["kubernetes/kubernetes", "kubectl", "k3s-io/k3s"],
+      matchUpdateTypes: ["major", "minor"],
+      enabled: false,
+    },
   ],
 }

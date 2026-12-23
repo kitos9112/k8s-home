@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# Deploys this tree to a throwaway K3s cluster through Flux and tests it. Used by CI and with a local VM.
+# Needs KUBECONFIG, and GIT_HOST: the address at which the cluster reaches this machine.
+# On a network that inspects TLS, set TEST_CA to a file with its certificate; the machine itself must trust it too.
+# Only the secrets, the Git address and the certificate issuer differ from the real cluster.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+: "${KUBECONFIG:?}" "${GIT_HOST:?}"
+work=${WORK:-$(mktemp -d)}
+port=${GIT_PORT:-8418}
+
+server=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+[[ $server == https://127.0.0.1:* ]] || { echo "Refusing to test on $server: only a local throwaway cluster" >&2; exit 1; }
+
+trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
+failed=0
+ok() { echo "ok   $*"; }
+fail() { echo "FAIL $*"; failed=1; }
+
+echo "== Prepare a copy with throwaway secrets"
+git ls-files -co --exclude-standard | while read -r f; do [ ! -f "$f" ] || echo "$f"; done | tar -cf - -T - | tar -xf - -C "$work"
+age-keygen -pq -o "$work/key.agekey" 2>/dev/null
+cat >"$work/.sops.yaml" <<EOF
+creation_rules:
+  - path_regex: \.sops\.yaml$
+    encrypted_regex: ^(data|stringData)$
+    age: $(age-keygen -y "$work/key.agekey")
+EOF
+cat >"$work/infrastructure/ingress/issuer.yaml" <<'EOF'
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: default
+spec:
+  selfSigned: {}
+EOF
+url="http://$GIT_HOST:$port/repo" yq -i '(select(.kind == "GitRepository") | .spec.url) = strenv(url)' \
+  "$work/clusters/k3s-home/flux-system/gotk-sync.yaml"
+if [ -n "${TEST_CA:-}" ]; then
+  kubectl -n cert-manager create secret generic test-ca --from-file=ca.crt="$TEST_CA" --dry-run=client -o yaml \
+    >"$work/infrastructure/cert-manager/test-ca.yaml"
+  yq -i '.resources += "test-ca.yaml"' "$work/infrastructure/cert-manager/kustomization.yaml"
+  yq -i '(select(.kind == "OCIRepository") | .spec.certSecretRef.name) = "test-ca"' "$work/infrastructure/cert-manager/release.yaml"
+fi
+CLOUDFLARE_TOKEN=throwaway CHANGEDETECTION_PASSWORD=throwaway "$work/scripts/create-secrets"
+(
+  cd "$work"
+  git init -qb next
+  git add -A
+  git -c user.name=test -c user.email=test@localhost -c commit.gpgsign=false commit -qm "test"
+)
+python3 scripts/git-server.py "$work" "$port" &
+
+echo "== Start Flux as docs/bootstrap.md does"
+kubectl apply --server-side --force-conflicts -f "$work/clusters/k3s-home/flux-system/gotk-components.yaml" >/dev/null
+kubectl -n flux-system create secret generic sops-age --from-file=key.agekey="$work/key.agekey" \
+  --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f - >/dev/null
+kubectl apply --server-side --force-conflicts -k "$work/clusters/k3s-home/flux-system" >/dev/null
+kubectl -n flux-system annotate --overwrite gitrepository flux-system reconcile.fluxcd.io/requestedAt="$(date +%s)" >/dev/null
+
+echo "== Wait for every unit"
+units="flux-system/flux-system flux-system/storage flux-system/cert-manager flux-system/ingress changedetection/changedetection gatus/gatus"
+deadline=$((SECONDS + 240))
+commit=$(git -C "$work" rev-parse HEAD)
+ready() { kubectl -n "${1%/*}" get kustomization "${1#*/}" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status} {.status.lastAppliedRevision}' 2>/dev/null; }
+crashing() { [ -n "$(kubectl get pods -A --no-headers | awk '$5 >= 3 && /CrashLoopBackOff/')" ]; }
+waiting=$units
+while [ -n "$waiting" ] && ((SECONDS < deadline)) && ! crashing; do
+  sleep 2
+  still=
+  for unit in $waiting; do
+    if [ "$(ready "$unit")" = "True next@sha1:$commit" ]; then ok "$unit is ready after ${SECONDS}s"; else still="$still $unit"; fi
+  done
+  waiting=$still
+done
+for unit in $waiting; do
+  fail "$unit: $(kubectl -n "${unit%/*}" get kustomization "${unit#*/}" -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}' 2>&1)"
+done
+((failed == 0)) || { kubectl get pods -A | grep -vE 'Running|Completed' >&2 || true; exit 1; }
+
+echo "== HTTPS"
+kubectl -n kube-system wait certificate wildcard --for=condition=Ready --timeout=60s >/dev/null || fail "certificate"
+kubectl -n kube-system get secret wildcard-tls -o jsonpath='{.data.ca\.crt}' | base64 -d >"$work/ca.crt"
+kubectl -n kube-system rollout status deployment/traefik --timeout=60s >/dev/null
+kubectl -n kube-system port-forward service/traefik 18080:80 18443:443 >/dev/null &
+fetch() { curl -sS --max-time 10 --retry 5 --retry-connrefused --retry-delay 2 --retry-all-errors --cacert "$work/ca.crt" -o /dev/null \
+  --connect-to ::127.0.0.1:18443 -w '%{http_code}' "$1" || true; }
+for page in changedetection.k3s.msrpi.com/login gatus.k3s.msrpi.com/health; do
+  code=$(fetch "https://$page")
+  if [ "$code" = 200 ]; then ok "https://$page"; else fail "https://$page answered $code"; fi
+done
+code=$(fetch https://changedetection.k3s.msrpi.com/)
+if [ "$code" = 302 ]; then ok "changedetection asks for a login"; else fail "changedetection answered $code without a login"; fi
+to=$(curl -s -o /dev/null -w '%{redirect_url}' -H 'Host: gatus.k3s.msrpi.com' http://127.0.0.1:18080/ || true)
+if [ "$to" = https://gatus.k3s.msrpi.com/ ]; then ok "HTTP redirects to HTTPS"; else fail "HTTP redirects to '$to'"; fi
+
+echo "== Network walls"
+node=$(kubectl get node -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+gatus=$(kubectl -n gatus get pod -l app.kubernetes.io/name=gatus -o jsonpath='{.items[0].status.podIP}')
+probe='
+import concurrent.futures, socket, sys
+def reach(target):
+    host, port = target.rsplit(":", 1)
+    try:
+        socket.create_connection((host, int(port)), 5).close()
+        return "open"
+    except OSError:
+        return "closed"
+with concurrent.futures.ThreadPoolExecutor() as pool:
+    for target, state in zip(sys.argv[1:], pool.map(reach, sys.argv[1:])):
+        print(target, state)
+'
+private="$node:443 $node:6443 10.43.0.1:443 $gatus:8080 traefik.kube-system.svc.cluster.local:80"
+# The same image outside the walls shows that each closed address would otherwise answer.
+image=$(kubectl -n changedetection get deployment changedetection -o jsonpath='{.spec.template.spec.containers[0].image}')
+kubectl -n default run outside --image="$image" --restart=Never --command -- sleep 600 >/dev/null
+kubectl -n default wait pod outside --for=condition=Ready --timeout=60s >/dev/null
+# shellcheck disable=SC2086
+kubectl -n default exec outside -- python3 -c "$probe" ${private/$gatus:8080/} >"$work/outside" &
+outside=$!
+# shellcheck disable=SC2086
+kubectl -n changedetection exec deployment/changedetection -- python3 -c "$probe" $private example.com:443 >"$work/inside" &
+wait $! || fail "the probe did not run inside changedetection"
+wait $outside || fail "the probe did not run outside the walls"
+kubectl -n default delete pod outside --wait=false >/dev/null
+while read -r target state; do
+  if [ "$state" = open ]; then ok "control: $target answers outside the walls"; else fail "control: $target does not answer, so its test proves nothing"; fi
+done <"$work/outside"
+while read -r target state; do
+  want=closed
+  [ "$target" != example.com:443 ] || want=open
+  if [ "$state" = $want ]; then ok "changedetection finds $target $state"; else fail "changedetection finds $target $state"; fi
+done <"$work/inside"
+
+echo "== What an app folder may not do"
+for app in changedetection gatus; do
+  for what in secrets rolebindings networkpolicies resourcequotas kustomizations.kustomize.toolkit.fluxcd.io; do
+    if kubectl auth can-i create "$what" -n $app --as="system:serviceaccount:$app:flux" >/dev/null 2>&1; then
+      fail "$app may create $what"
+    else
+      ok "$app may not create $what"
+    fi
+  done
+  if kubectl auth can-i create deployments -n kube-system --as="system:serviceaccount:$app:flux" >/dev/null 2>&1; then
+    fail "$app may deploy to kube-system"
+  else
+    ok "$app may not deploy to kube-system"
+  fi
+done
+pod() { kubectl -n gatus run probe --image=busybox --dry-run=server --overrides="$1" 2>&1 || true; }
+privileged=$(pod '{"spec":{"containers":[{"name":"probe","image":"busybox","securityContext":{"privileged":true}}]}}')
+if [[ $privileged == *PodSecurity* ]]; then ok "a privileged pod is refused"; else fail "a privileged pod is accepted"; fi
+unlimited=$(pod '{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":1000,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"probe","image":"busybox","resources":{"requests":{"cpu":"1m"}},"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}')
+if [[ $unlimited == *"must specify limits.memory"* ]]; then ok "a pod without a memory limit is refused"; else fail "a pod without a memory limit is accepted"; fi
+
+echo "== Finished in ${SECONDS}s"
+exit $failed

@@ -1,0 +1,10 @@
+# Fixed folder names, kept when a volume is deleted, so a rebuilt cluster finds the data copied back for it.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: local-kept
+provisioner: rancher.io/local-path
+parameters:
+  pathPattern: "{{ .PVC.Namespace }}/{{ .PVC.Name }}/data"
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer

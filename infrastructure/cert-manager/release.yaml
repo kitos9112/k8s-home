@@ -1,0 +1,46 @@
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: cert-manager
+spec:
+  interval: 12h
+  url: oci://quay.io/jetstack/charts/cert-manager
+  ref:
+    tag: v1.22.0
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: cert-manager
+spec:
+  interval: 1h
+  timeout: 5m
+  chartRef:
+    kind: OCIRepository
+    name: cert-manager
+  install:
+    strategy:
+      name: RetryOnFailure
+  upgrade:
+    strategy:
+      name: RetryOnFailure
+  values:
+    crds:
+      enabled: true
+    prometheus:
+      enabled: false
+    # The house firewall redirects all DNS to this resolver, so the authoritative servers cannot be asked directly.
+    dns01RecursiveNameservers: 10.10.10.1:53
+    dns01RecursiveNameserversOnly: true
+    resources: &resources
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+    webhook:
+      resources: *resources
+    cainjector:
+      resources: *resources
+    startupapicheck:
+      resources: *resources

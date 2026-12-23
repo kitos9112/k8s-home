@@ -1,0 +1,6 @@
+# The walls every app shares. An app's folder under clusters/ sets the namespace and adds its own openings.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - network-policy.yaml

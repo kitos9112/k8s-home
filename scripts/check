@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Everything that can be checked without a cluster. Run by CI and before every push.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+kubernetes_version=$(awk '$1 == "kubectl" {print $2}' .tool-versions)
+# renovate: datasource=git-refs depName=https://github.com/datreeio/CRDs-catalog currentValue=main
+crd_schemas=949aa8790a8382b195262b7b0655f7c91989fb62
+failed=0
+fail() { echo "FAIL $*" >&2; failed=1; }
+
+if [ ! -f .sops.yaml ] || grep -q "file missing" <(for f in \
+  clusters/k3s-home/changedetection/login.sops.yaml \
+  clusters/k3s-home/gatus/internal-checks.sops.yaml \
+  infrastructure/ingress/cloudflare-token.sops.yaml; do [ -f "$f" ] || echo "file missing"; done); then
+  echo "FAIL the encrypted secrets do not exist yet: see docs/bootstrap.md" >&2
+  exit 1
+fi
+
+for dir in clusters/k3s-home infrastructure/* apps/*; do
+  if output=$(kubectl kustomize "$dir" | kubeconform -strict -summary -skip Secret,CustomResourceDefinition \
+    -kubernetes-version "$kubernetes_version" -schema-location default \
+    -schema-location "https://raw.githubusercontent.com/datreeio/CRDs-catalog/$crd_schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" 2>&1); then
+    echo "ok   $dir"
+  else
+    fail "$dir"
+    echo "$output" >&2
+  fi
+done
+
+while IFS= read -r line; do
+  [[ $line == *@sha256:* ]] || fail "image without a digest: $line"
+done < <(grep -rnE '^\s*(- )?image:' apps infrastructure)
+
+while IFS= read -r file; do
+  yq -e '.sops.mac and ([(.data // {}), (.stringData // {})] | map(.[]) | all_c(test("^ENC\[")))' "$file" >/dev/null 2>&1 \
+    || fail "not fully encrypted: $file"
+done < <(find clusters infrastructure apps -name '*.sops.yaml')
+
+while IFS= read -r file; do
+  fail "plain secret: $file"
+done < <(grep -rlE '^kind: Secret$' clusters infrastructure apps --include='*.yaml' | grep -v '\.sops\.yaml$')
+
+gitleaks dir --no-banner --redact --log-level error . || fail "gitleaks found something that looks like a secret"
+
+exit $failed

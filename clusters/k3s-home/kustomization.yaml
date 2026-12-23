@@ -1,0 +1,11 @@
+# What the cluster runs. Remove a line to switch something off; app data stays on disk.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - flux-system
+  - app-deployer.yaml
+  - storage.yaml
+  - cert-manager.yaml
+  - ingress.yaml
+  - changedetection
+  - gatus

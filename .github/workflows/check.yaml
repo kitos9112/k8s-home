@@ -1,0 +1,54 @@
+name: Check
+on:
+  pull_request:
+  push:
+    branches: [next]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  # renovate: datasource=github-releases depName=jdx/mise
+  MISE_VERSION: v2026.12.16
+jobs:
+  static:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: ${{ env.MISE_VERSION }}
+      - run: scripts/check
+  cluster:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    env:
+      # renovate: datasource=github-releases depName=k3s-io/k3s
+      K3S_VERSION: v1.37.4+k3s1
+      KUBECONFIG: /tmp/kubeconfig
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: ${{ env.MISE_VERSION }}
+      - name: Start K3s
+        run: |
+          release=https://github.com/k3s-io/k3s/releases/download/${K3S_VERSION/+/%2B}
+          curl -fsSL --retry 3 -o /tmp/k3s "$release/k3s"
+          echo "$(curl -fsSL --retry 3 "$release/sha256sum-amd64.txt" | awk '$2 == "k3s" {print $1}')  /tmp/k3s" | sha256sum -c
+          sudo install /tmp/k3s /usr/local/bin/k3s
+          sudo systemd-run --unit k3s -p Delegate=yes -p KillMode=process k3s server \
+            --write-kubeconfig /tmp/kubeconfig --write-kubeconfig-mode 0644
+          timeout 60 sh -c 'until kubectl get --raw /readyz >/dev/null 2>&1; do sleep 1; done'
+      - run: GIT_HOST=$(hostname -I | awk '{print $1}') scripts/test-cluster
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          kubectl get pods,kustomizations,helmreleases -A || true
+          kubectl get events -A --sort-by=.lastTimestamp | tail -40 || true

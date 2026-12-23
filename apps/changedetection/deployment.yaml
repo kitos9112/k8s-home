@@ -1,0 +1,108 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: changedetection
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: changedetection
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: changedetection
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # K3s applies network rules a moment after a pod starts. Hold the app back until the API is out of reach.
+        - name: wait-for-walls
+          image: docker.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+          command: [sh, -c, 'sleep 1; while nc -z -w 1 "$KUBERNETES_SERVICE_HOST" 443; do sleep 1; done']
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 8Mi
+            limits:
+              memory: 32Mi
+      containers:
+        - name: changedetection
+          image: ghcr.io/dgtlmoon/changedetection.io:0.71.5@sha256:ec6510a6f983c9e472f88ab063c2b74b50d498b39ca57d0a1dd9c6051222b9be
+          env:
+            - name: BASE_URL
+              value: https://changedetection.k3s.msrpi.com
+            - name: TZ
+              value: Europe/London
+            - name: HOME
+              value: /tmp
+            - name: LOGGER_LEVEL
+              value: INFO
+            - name: DISABLE_VERSION_CHECK
+              value: "true"
+            - name: HIDE_REFERER
+              value: "true"
+            - name: USE_X_SETTINGS
+              value: "1"
+            - name: USE_X_SETTINGS_TRUSTED_PROXIES
+              value: 10.42.0.0/16
+            - name: SALTED_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: login
+                  key: salted-password
+          ports:
+            - name: http
+              containerPort: 5000
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          startupProbe:
+            httpGet:
+              path: /login
+              port: http
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /login
+              port: http
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 50m
+              memory: 256Mi
+            limits:
+              memory: 768Mi
+          volumeMounts:
+            - name: datastore
+              mountPath: /datastore
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: datastore
+          persistentVolumeClaim:
+            claimName: datastore
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi

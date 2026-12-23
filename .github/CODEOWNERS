@@ -1,2 +1,3 @@
-# https://docs.github.com/en/github/creating-cloning-and-archiving-repositories/about-code-owners
+# GitHub asks for Marcos's approval on everything except apps/, where Flux's restricted accounts limit what a change can do.
 * @kitos9112
+/apps/
