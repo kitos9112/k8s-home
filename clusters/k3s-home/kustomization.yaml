@@ -7,5 +7,6 @@ resources:
   - storage.yaml
   - cert-manager.yaml
   - ingress.yaml
+  - monitoring.yaml
   - changedetection
   - gatus

@@ -14,7 +14,7 @@ ServiceLB, CoreDNS, local-path storage) is built by Ansible in `ansible-home` an
 | --- | --- |
 | Repository | Stays public. Flux pulls over HTTPS without a credential |
 | Layout | One folder per app, each its own Flux unit |
-| First apps | changedetection and Gatus, plus Flux and cert-manager |
+| First apps | changedetection and Gatus, plus Flux, cert-manager and monitoring |
 | Updates | Weekly grouped pull request at 7 days old. Patches checked daily at 3 days old |
 | Who merges | App patches merge themselves. Flux, cert-manager and GitHub Actions wait for Marcos |
 | Update bot | Mend's hosted Renovate app, on this repository only |
@@ -39,12 +39,14 @@ clusters/k3s-home/
   flux-system/        Flux itself, generated and pinned
   cert-manager.yaml   Flux unit
   ingress.yaml        Flux unit, waits for cert-manager
+  monitoring.yaml     Flux unit
   storage.yaml        Flux unit
   changedetection/    the walls: namespace, restricted account, quota, network rules, secret, Flux unit
   gatus/              the same for Gatus
 infrastructure/
   cert-manager/       Helm chart, network rules
   ingress/            certificate issuer, wildcard certificate, Traefik settings
+  monitoring/         VictoriaMetrics, kube-state-metrics, node_exporter
   storage/            storage class
   app-namespace/      template shared by the walls
 apps/
@@ -82,14 +84,15 @@ scripts/              check, create-secrets, test-cluster
 
 - **Pod security:** `restricted`, stricter than the cluster's `baseline`: no root, no added privileges, read-only root disk
   where the app allows it.
-- **User:** each app has a user ID of its own (10001, 10002) that no account on the server uses.
+- **User:** each app has a user ID of its own (10001 to 10005) that no account on the server uses.
 - **Resources:** each namespace has a quota, so Kubernetes refuses a pod without a memory limit. No processor limits.
 - **Network:** all traffic is blocked in both directions, then opened as below.
 
 | Namespace | In | Out |
 | --- | --- | --- |
 | changedetection | Traefik | Cluster DNS; ports 80 and 443 on public addresses only |
-| Gatus | Traefik | Cluster DNS; the ports its checks use |
+| Gatus | Traefik | Cluster DNS; the ports its checks use; VictoriaMetrics |
+| Monitoring | VictoriaMetrics: Gatus. Exporters: VictoriaMetrics | The Kubernetes API, the kubelet and metrics ports, on private addresses |
 | cert-manager | The Kubernetes API, for its webhook | DNS, the Kubernetes API, port 443 on public addresses |
 | Flux | Its own namespace | Unrestricted, as upstream ships it |
 
@@ -107,6 +110,18 @@ network rules still hold when that check fails. It can always send data out to p
 - Gatus stores nothing. Home Assistant's sensors keep the history.
 - **Change for `ansible-home`:** the nightly backup needs only the volume folders, not the K3s database or token. The restore
   test on `pi-1064` should follow these steps.
+
+## Monitoring
+
+- VictoriaMetrics collects and keeps 90 days of metrics. It finds pods and nodes through the Kubernetes API, as Prometheus does.
+  Its sources are kube-state-metrics, node_exporter, the kubelet, Flux and Traefik.
+- **Alerts:** Gatus asks VictoriaMetrics one question for each rule, and Home Assistant polls Gatus. So there is no
+  Alertmanager. The rules are in `apps/gatus/checks.yaml`. A question without an answer counts as a failure.
+- node_exporter runs without access to the host's files. It reports processor, memory, disk space and temperature, but not
+  network traffic or disk health.
+- kube-state-metrics cannot read secrets or config maps.
+- VictoriaMetrics has no login, so it has no public name. Only Gatus reaches it, or `kubectl port-forward`.
+- If the whole server stops, Gatus stops answering, and Home Assistant must treat that as an alert.
 
 ## Updates
 
@@ -135,8 +150,9 @@ network rules still hold when that check fails. It can always send data out to p
 
 ## Later
 
-- **Monitoring** (own design): InfluxDB 3, Loki, Alloy and Grafana with SQLite each become one more folder with the same walls.
-  Alloy can read logs through the Kubernetes API, so it needs no access to the host's disk.
+- **Logs, dashboards and Home Assistant history** (own design): Loki, Alloy and Grafana with SQLite each become one more folder.
+  VictoriaMetrics accepts InfluxDB's write format, so it may replace the planned InfluxDB 3. Alloy can read logs through the
+  Kubernetes API, so it needs no access to the host's disk.
 - **Galicia and Barcelona:** those nodes are tainted, so nothing here runs there unless its manifest says so. A remote app gets
   its own folder that names its site. The first candidate is a second Gatus in Galicia, watching the UK from outside.
 

@@ -59,7 +59,7 @@ kubectl apply --server-side --force-conflicts -k "$work/clusters/k3s-home/flux-s
 kubectl -n flux-system annotate --overwrite gitrepository flux-system reconcile.fluxcd.io/requestedAt="$(date +%s)" >/dev/null
 
 echo "== Wait for every unit"
-units="flux-system/flux-system flux-system/storage flux-system/cert-manager flux-system/ingress changedetection/changedetection gatus/gatus"
+units="flux-system/flux-system flux-system/storage flux-system/cert-manager flux-system/ingress flux-system/monitoring changedetection/changedetection gatus/gatus"
 deadline=$((SECONDS + 240))
 commit=$(git -C "$work" rev-parse HEAD)
 ready() { kubectl -n "${1%/*}" get kustomization "${1#*/}" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status} {.status.lastAppliedRevision}' 2>/dev/null; }
@@ -110,13 +110,15 @@ with concurrent.futures.ThreadPoolExecutor() as pool:
     for target, state in zip(sys.argv[1:], pool.map(reach, sys.argv[1:])):
         print(target, state)
 '
-private="$node:443 $node:6443 10.43.0.1:443 $gatus:8080 traefik.kube-system.svc.cluster.local:80"
-# The same image outside the walls shows that each closed address would otherwise answer.
+metrics=$(kubectl -n monitoring get pod -l app.kubernetes.io/name=victoria-metrics -o jsonpath='{.items[0].status.podIP}')
+private="$node:443 $node:6443 10.43.0.1:443 $gatus:8080 $metrics:8428 traefik.kube-system.svc.cluster.local:80"
+# The same image outside the walls shows that each closed address would otherwise answer. Gatus and VictoriaMetrics are
+# closed to everyone but Traefik and Gatus, whose own tests show that they answer.
 image=$(kubectl -n changedetection get deployment changedetection -o jsonpath='{.spec.template.spec.containers[0].image}')
 kubectl -n default run outside --image="$image" --restart=Never --command -- sleep 600 >/dev/null
 kubectl -n default wait pod outside --for=condition=Ready --timeout=60s >/dev/null
 # shellcheck disable=SC2086
-kubectl -n default exec outside -- python3 -c "$probe" ${private/$gatus:8080/} >"$work/outside" &
+kubectl -n default exec outside -- python3 -c "$probe" ${private/"$gatus:8080 $metrics:8428"/} >"$work/outside" &
 outside=$!
 # shellcheck disable=SC2086
 kubectl -n changedetection exec deployment/changedetection -- python3 -c "$probe" $private example.com:443 >"$work/inside" &
@@ -152,6 +154,22 @@ privileged=$(pod '{"spec":{"containers":[{"name":"probe","image":"busybox","secu
 if [[ $privileged == *PodSecurity* ]]; then ok "a privileged pod is refused"; else fail "a privileged pod is accepted"; fi
 unlimited=$(pod '{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":1000,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"probe","image":"busybox","resources":{"requests":{"cpu":"1m"}},"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}')
 if [[ $unlimited == *"must specify limits.memory"* ]]; then ok "a pod without a memory limit is refused"; else fail "a pod without a memory limit is accepted"; fi
+
+echo "== Alert rules"
+rules="flux certificates deployments restarts metrics disk memory temperature"
+deadline=$((SECONDS + 150))
+while [ -n "$rules" ] && ((SECONDS < deadline)); do
+  curl -sS --max-time 10 --cacert "$work/ca.crt" --connect-to ::127.0.0.1:18443 -o "$work/statuses" \
+    https://gatus.k3s.msrpi.com/api/v1/endpoints/statuses || true
+  still=
+  for rule in $rules; do
+    passed=$(rule=$rule yq -p json -oy '.[] | select(.name == strenv(rule)) | .results[-1].success' "$work/statuses" 2>/dev/null || true)
+    if [ "$passed" = true ]; then ok "Gatus finds $rule healthy"; else still="$still $rule"; fi
+  done
+  rules=$still
+  [ -z "$rules" ] || sleep 5
+done
+for rule in $rules; do fail "Gatus does not find $rule healthy"; done
 
 echo "== Finished in ${SECONDS}s"
 exit $failed

@@ -81,6 +81,9 @@ From a fresh K3s server, built by `playbooks/k3s/site.yml` in `ansible-home`, to
 
 - **Change a secret:** `op document get "k3s-home age key" --vault Private --out-file ~/.k3s-home.agekey`, then
   `SOPS_AGE_KEY_FILE=~/.k3s-home.agekey sops edit FILE`, then delete the key file. Pods read secrets at start, so restart the app.
+- **Look at metrics:** run `kubectl -n monitoring port-forward service/victoria-metrics 8428`, then open
+  <http://localhost:8428/vmui>.
+- **Add an alert:** add a check to `apps/gatus/checks.yaml`. Copy one that queries VictoriaMetrics.
 - **Add an app:** copy `apps/gatus` and `clusters/k3s-home/gatus`, rename, and list the new folder in
   `clusters/k3s-home/kustomization.yaml`. Give it a user ID of its own. Open only the ports it needs in `network-policy.yaml`.
 - **Remove an app:** delete its line in `clusters/k3s-home/kustomization.yaml`. Its data stays on the server until you delete it.

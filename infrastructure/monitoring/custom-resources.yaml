@@ -1,0 +1,49 @@
+# Whether each Flux unit and certificate is ready, which Kubernetes itself does not report as a metric.
+kind: CustomResourceStateMetrics
+spec:
+  resources:
+    - groupVersionKind:
+        group: kustomize.toolkit.fluxcd.io
+        version: v1
+        kind: Kustomization
+      metricNamePrefix: flux
+      labelsFromPath: &labels
+        namespace: [metadata, namespace]
+        name: [metadata, name]
+      metrics: &ready
+        - name: ready
+          help: Ready condition, one series for each status
+          each:
+            type: StateSet
+            stateSet:
+              labelName: status
+              path: [status, conditions, "[type=Ready]", status]
+              list: ["True", "False", "Unknown"]
+    - groupVersionKind:
+        group: helm.toolkit.fluxcd.io
+        version: v2
+        kind: HelmRelease
+      metricNamePrefix: flux
+      labelsFromPath: *labels
+      metrics: *ready
+    - groupVersionKind:
+        group: source.toolkit.fluxcd.io
+        version: v1
+        kind: GitRepository
+      metricNamePrefix: flux
+      labelsFromPath: *labels
+      metrics: *ready
+    - groupVersionKind:
+        group: source.toolkit.fluxcd.io
+        version: v1
+        kind: OCIRepository
+      metricNamePrefix: flux
+      labelsFromPath: *labels
+      metrics: *ready
+    - groupVersionKind:
+        group: cert-manager.io
+        version: v1
+        kind: Certificate
+      metricNamePrefix: certificate
+      labelsFromPath: *labels
+      metrics: *ready

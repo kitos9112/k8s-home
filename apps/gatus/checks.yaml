@@ -10,6 +10,92 @@ endpoints:
     conditions:
       - "[STATUS] == 200"
       - "[CERTIFICATE_EXPIRATION] > 240h"
+  # Alert rules: each asks VictoriaMetrics one question and compares the number that comes back.
+  # Gatus takes a missing number for 0, so a rule with "<" must also check that there is an answer.
+  # "max by" joins the series an object had before and after a change of state. "and" leaves out objects that are gone.
+  # Every Flux unit was ready at some point in the last 15 minutes. No answer also counts as a failure.
+  - name: flux
+    group: cluster
+    url: &url http://victoria-metrics.monitoring.svc.cluster.local:8428/api/v1/query
+    method: POST
+    headers: &form
+      Content-Type: application/x-www-form-urlencoded
+    body: 'query=min(max by (customresource_kind, namespace, name) (max_over_time(flux_ready{status="True"}[15m])) and max by (customresource_kind, namespace, name) (flux_ready{status="True"}))'
+    interval: 1m
+    conditions:
+      - "[BODY].data.result[0].value[1] == 1"
+  - name: certificates
+    group: cluster
+    url: *url
+    method: POST
+    headers: *form
+    body: 'query=min(max by (namespace, name) (max_over_time(certificate_ready{status="True"}[15m])) and max by (namespace, name) (certificate_ready{status="True"}))'
+    interval: 1m
+    conditions:
+      - "[BODY].data.result[0].value[1] == 1"
+  - name: deployments
+    group: cluster
+    url: *url
+    method: POST
+    headers: *form
+    body: 'query=min(max by (namespace, deployment) (max_over_time(kube_deployment_status_condition{condition="Available",status="true"}[10m])) and max by (namespace, deployment) (kube_deployment_status_condition{condition="Available",status="true"}))'
+    interval: 1m
+    conditions:
+      - "[BODY].data.result[0].value[1] == 1"
+  # Most restarts of any container in 30 minutes.
+  - name: restarts
+    group: cluster
+    url: *url
+    method: POST
+    headers: *form
+    body: 'query=max(increase(kube_pod_container_status_restarts_total[30m]) and kube_pod_container_status_restarts_total)'
+    interval: 1m
+    conditions:
+      - "len([BODY].data.result) == 1"
+      - "[BODY].data.result[0].value[1] < 5"
+  # Every source of metrics answers.
+  - name: metrics
+    group: cluster
+    url: *url
+    method: POST
+    headers: *form
+    body: 'query=min(max by (job, node) (max_over_time(up[10m])) and max by (job, node) (up))'
+    interval: 1m
+    conditions:
+      - "[BODY].data.result[0].value[1] == 1"
+  # Fullest node, in percent. Kubernetes starts evicting pods at 90.
+  - name: disk
+    group: cluster
+    url: *url
+    method: POST
+    headers: *form
+    body: 'query=max(100 * (1 - node_filesystem_avail_bytes{mountpoint="/node-disk"} / node_filesystem_size_bytes{mountpoint="/node-disk"}))'
+    interval: 1m
+    conditions:
+      - "len([BODY].data.result) == 1"
+      - "[BODY].data.result[0].value[1] < 85"
+  # Busiest node, in percent.
+  - name: memory
+    group: cluster
+    url: *url
+    method: POST
+    headers: *form
+    body: 'query=max(100 * (1 - avg_over_time(node_memory_MemAvailable_bytes[15m]) / node_memory_MemTotal_bytes))'
+    interval: 1m
+    conditions:
+      - "len([BODY].data.result) == 1"
+      - "[BODY].data.result[0].value[1] < 90"
+  # Hottest sensor over 15 minutes, in Celsius. A machine without sensors reports 0.
+  - name: temperature
+    group: cluster
+    url: *url
+    method: POST
+    headers: *form
+    body: 'query=max(avg_over_time(node_hwmon_temp_celsius[15m])) or vector(0)'
+    interval: 1m
+    conditions:
+      - "len([BODY].data.result) == 1"
+      - "[BODY].data.result[0].value[1] < 90"
   - name: internet
     group: uk
     url: https://www.cloudflare.com/cdn-cgi/trace

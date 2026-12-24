@@ -1,0 +1,71 @@
+# Runs without access to the host's files. The kernel shows any pod the whole node's processor, memory and
+# temperature figures, and an empty volume sits on the node's disk, so its free space is the disk's.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: node-exporter
+spec:
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: node-exporter
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: node-exporter
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9100"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # Watch the remote nodes too, whatever their taints.
+      tolerations:
+        - operator: Exists
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10005
+        runAsGroup: 10005
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: node-exporter
+          image: quay.io/prometheus/node-exporter:v1.13.1@sha256:011e2d12c5bff759b90804bda642664775d7b4b127bf5148539bb82d3f590bb7
+          args:
+            - --collector.disable-defaults
+            - --collector.cpu
+            - --collector.diskstats
+            - --collector.filesystem
+            - --collector.filesystem.mount-points-include=^/node-disk$
+            - --collector.hwmon
+            - --collector.loadavg
+            - --collector.meminfo
+            - --collector.pressure
+            - --collector.stat
+            - --collector.time
+            - --collector.uname
+          ports:
+            - name: http
+              containerPort: 9100
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: node-disk
+              mountPath: /node-disk
+              readOnly: true
+      volumes:
+        - name: node-disk
+          emptyDir: {}

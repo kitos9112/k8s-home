@@ -5,7 +5,7 @@ What runs on `k3s-home`, my single-server K3s cluster. [Flux](https://fluxcd.io)
 | Folder | Contents |
 | --- | --- |
 | [clusters/k3s-home](clusters/k3s-home) | What is switched on, and the limits around each app |
-| [infrastructure](infrastructure) | cert-manager, certificate and Traefik settings, storage |
+| [infrastructure](infrastructure) | cert-manager, certificate and Traefik settings, monitoring, storage |
 | [apps](apps) | changedetection and Gatus |
 | [scripts](scripts) | Checks, secrets, and a test on a throwaway cluster |
 
